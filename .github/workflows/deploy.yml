@@ -41,6 +41,12 @@ jobs:
         env:
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
           AUTHORIZED_EMAIL_IDS: ${{ vars.AUTHORIZED_EMAIL_IDS || secrets.AUTHORIZED_EMAIL_IDS || vars.AUTHORIZED_USERS || secrets.AUTHORIZED_USERS || secrets.AUTHORIZED_EMAILS }}
+          GH_VAR_AUTHORIZED_EMAIL_IDS: ${{ vars.AUTHORIZED_EMAIL_IDS }}
+          GH_SECRET_AUTHORIZED_EMAIL_IDS: ${{ secrets.AUTHORIZED_EMAIL_IDS }}
+          GH_VAR_AUTHORIZED_USERS: ${{ vars.AUTHORIZED_USERS }}
+          GH_SECRET_AUTHORIZED_USERS: ${{ secrets.AUTHORIZED_USERS }}
+          GH_VAR_AUTHORIZED_EMAILS: ${{ vars.AUTHORIZED_EMAILS }}
+          GH_SECRET_AUTHORIZED_EMAILS: ${{ secrets.AUTHORIZED_EMAILS }}
           ALLOWED_DOMAIN: ${{ vars.ALLOWED_DOMAIN || secrets.ALLOWED_DOMAIN }}
         run: |
           node scripts/build-auth-config.js
