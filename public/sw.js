@@ -56,13 +56,14 @@ self.addEventListener('fetch', (event) => {
   // Only handle GET requests
   if (event.request.method !== 'GET') return;
 
-  // Security: Only intercept http/https requests and never cache OAuth userinfo or token endpoints
+  // Security: Only intercept http/https requests and never cache OAuth userinfo, token, or live auth-config endpoints
   let reqUrl;
   try {
     reqUrl = new URL(event.request.url);
     if (reqUrl.protocol !== 'http:' && reqUrl.protocol !== 'https:') return;
     if (reqUrl.hostname.includes('googleapis.com') && reqUrl.pathname.includes('/oauth2/')) return;
     if (reqUrl.hostname.includes('accounts.google.com')) return;
+    if (reqUrl.pathname.endsWith('/auth-config.json') || reqUrl.pathname.endsWith('/auth-config.js')) return;
   } catch (e) {
     return;
   }

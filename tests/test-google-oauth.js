@@ -18,8 +18,11 @@ assert(fs.existsSync(authConfigJsonPath), 'public/auth-config.json must exist');
 
 const authConfig = JSON.parse(fs.readFileSync(authConfigJsonPath, 'utf8'));
 assert(typeof authConfig.AUTHORIZED_EMAIL_IDS === 'string' && authConfig.AUTHORIZED_EMAIL_IDS.length > 0, 'AUTHORIZED_EMAIL_IDS must be a comma-separated string');
+assert(typeof authConfig.AUTHORIZED_USERS === 'string' && authConfig.AUTHORIZED_USERS.length > 0, 'AUTHORIZED_USERS must be a comma-separated string');
 assert(Array.isArray(authConfig.AUTHORIZED_EMAILS), 'AUTHORIZED_EMAILS must be an array');
 assert(authConfig.AUTHORIZED_EMAILS.length > 0, 'Authorized emails list must not be empty');
+assert(Array.isArray(authConfig.AUTHORIZED_EMAIL_HASHES) && authConfig.AUTHORIZED_EMAIL_HASHES.length === authConfig.AUTHORIZED_EMAILS.length, 'AUTHORIZED_EMAIL_HASHES must contain SHA-256 hash for every authorized email');
+assert(typeof authConfig.CONFIG_SIGNATURE === 'string' && authConfig.CONFIG_SIGNATURE.length === 64, 'CONFIG_SIGNATURE must be a 64-char SHA-256 hex digest');
 assert(Array.isArray(authConfig.ALLOWED_DOMAINS), 'ALLOWED_DOMAINS must be an array');
 assert(authConfig.REQUIRE_AUTHORIZATION === true, 'REQUIRE_AUTHORIZATION must be true');
 
@@ -111,6 +114,7 @@ assert(appJs.includes('googleSignOut'), 'app.js must implement googleSignOut');
 assert(appJs.includes('googleSwitchAccount'), 'app.js must implement googleSwitchAccount');
 assert(appJs.includes('Access Restricted'), 'app.js must display Access Restricted heading for unauthorized users');
 assert(appJs.includes('GOOGLE_OAUTH_USER'), 'app.js must manage GOOGLE_OAUTH_USER session storage');
+assert(appJs.includes('refreshAuthorizedConfig') && appJs.includes('syncLatestAuthConfig'), 'app.js must refresh and verify latest AUTHORIZED_EMAIL_IDS on every app launch');
 
 console.log('✓ Google OAuth client SDK, Sign-in, Sign-out, and Access Restricted states verified');
 

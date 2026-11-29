@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   publish-play-store:
@@ -48,6 +48,13 @@ jobs:
           node scripts/build-auth-config.js
           npx cap sync android
 
+      - name: Publish Latest Signed Auth Config to GitHub Pages (for Live App Launch Sync)
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          folder: public
+          branch: gh-pages
+          clean: true
+
       - name: Decode Release Keystore & Play Store Service Account JSON
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -73,7 +80,7 @@ jobs:
           PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}
           VERSION_NAME: ${{ github.ref_name }}
         run: |
-          export VERSION_CODE=$((400 + ${{ github.run_number }} * 10 + ${{ github.run_attempt }} * 4))
+          export VERSION_CODE=$((500 + ${{ github.run_number }} * 10 + ${{ github.run_attempt }} * 4))
           cd android
           chmod +x gradlew
           ./gradlew bundleRelease
@@ -99,7 +106,7 @@ jobs:
           VERSION_NAME: ${{ github.ref_name }}
         run: |
           cd android
-          BASE_VC=$((400 + ${{ github.run_number }} * 10 + ${{ github.run_attempt }} * 4))
+          BASE_VC=$((500 + ${{ github.run_number }} * 10 + ${{ github.run_attempt }} * 4))
 
           SUCCESS_COUNT=0
           FAILED_TRACKS=""

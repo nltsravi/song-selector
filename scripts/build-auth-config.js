@@ -5,6 +5,15 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+
+const EMAIL_HASH_PREFIX = 'com.neolumina.songselector.auth.v1|';
+const DOMAIN_HASH_PREFIX = 'com.neolumina.songselector.domain.v1|';
+const CONFIG_SIG_PREFIX = 'com.neolumina.songselector.sig.v1|';
+
+function sha256HexNode(input) {
+  return crypto.createHash('sha256').update(String(input || ''), 'utf8').digest('hex');
+}
 
 function parseEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return {};
@@ -96,14 +105,32 @@ function main() {
     pad2(now.getSeconds()) +
     pad3(now.getMilliseconds());
 
+  const generatedAt = now.toISOString();
+  const authorizedEmailHashes = authorizedEmails.map(email => sha256HexNode(EMAIL_HASH_PREFIX + email));
+  const allowedDomainHashes = allowedDomains.map(domain => sha256HexNode(DOMAIN_HASH_PREFIX + domain));
+  const canonicalPayload = [
+    buildNumber,
+    generatedAt,
+    authorizedEmails.join(','),
+    authorizedEmailHashes.join(','),
+    allowedDomains.join(','),
+    'true'
+  ].join('|');
+  const configSignature = sha256HexNode(CONFIG_SIG_PREFIX + canonicalPayload);
+
   const authConfig = {
     GOOGLE_CLIENT_ID: googleClientId,
     AUTHORIZED_EMAIL_IDS: authorizedEmails.join(', '),
+    AUTHORIZED_USERS: authorizedEmails.join(', '),
     AUTHORIZED_EMAILS: authorizedEmails,
+    AUTHORIZED_EMAIL_HASHES: authorizedEmailHashes,
     ALLOWED_DOMAINS: allowedDomains,
+    ALLOWED_DOMAIN_HASHES: allowedDomainHashes,
     REQUIRE_AUTHORIZATION: true,
     BUILD_NUMBER: buildNumber,
-    GENERATED_AT: now.toISOString()
+    GENERATED_AT: generatedAt,
+    REMOTE_AUTH_CONFIG_URL: 'https://nltsravi.github.io/song-selector/auth-config.json',
+    CONFIG_SIGNATURE: configSignature
   };
 
   const jsContent = `/**
@@ -111,7 +138,7 @@ function main() {
  * Auto-generated from Git Secret / Environment Variables
  * Run 'node scripts/build-auth-config.js' to update.
  */
-window.AUTH_CONFIG = ${JSON.stringify(authConfig, null, 2)};
+window.AUTH_CONFIG = Object.freeze(${JSON.stringify(authConfig, null, 2)});
 `;
 
   const publicJsPath = path.join(__dirname, '../public/auth-config.js');
