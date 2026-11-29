@@ -4,6 +4,7 @@ on:
   push:
     branches: [ main, feature/song-selector-spa, feature/mobile-app ]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: write
@@ -39,8 +40,12 @@ jobs:
 
       - name: Build Auth Config from Git Variables & Secrets
         env:
-          GITHUB_VARS_JSON: ${{ toJSON(vars) }}
-          GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          AUTHORIZED_EMAIL_IDS: ${{ secrets.AUTHORIZED_EMAIL_IDS || secrets.AUTHORIZED_USERS || secrets.AUTHORIZED_EMAILS }}
+          GH_SECRET_AUTHORIZED_EMAIL_IDS: ${{ secrets.AUTHORIZED_EMAIL_IDS }}
+          GH_SECRET_AUTHORIZED_USERS: ${{ secrets.AUTHORIZED_USERS }}
+          GH_SECRET_AUTHORIZED_EMAILS: ${{ secrets.AUTHORIZED_EMAILS }}
+          ALLOWED_DOMAIN: ${{ secrets.ALLOWED_DOMAIN }}
         run: |
           node scripts/build-auth-config.js
 
