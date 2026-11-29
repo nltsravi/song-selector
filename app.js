@@ -221,18 +221,73 @@ function adjustEmbedHeight() {
 }
 
 /**
+ * Synchronize and cryptographically verify the latest AUTHORIZED_EMAIL_IDS / AUTHORIZED_USERS /
+ * AUTHORIZED_EMAILS built from Git Secrets on every app launch & foreground resume.
+ */
+async function refreshAuthorizedConfig() {
+  try {
+    if (window.NativeMobileBridge && typeof window.NativeMobileBridge.syncLatestAuthConfig === 'function') {
+      const verifiedCfg = await window.NativeMobileBridge.syncLatestAuthConfig();
+      if (verifiedCfg) {
+        const buildEl = document.getElementById('app-build-number');
+        if (buildEl && verifiedCfg.BUILD_NUMBER) {
+          buildEl.textContent = verifiedCfg.BUILD_NUMBER;
+        }
+        return verifiedCfg;
+      }
+    }
+  } catch (e) {}
+  return window.AUTH_CONFIG || null;
+}
+
+window.onAuthConfigRefreshed = function() {
+  if (state.currentUser && state.currentUser.email) {
+    const authCheck = checkEmailAuthorization(state.currentUser.email, state.currentUser.domain);
+    const wasAuthorized = Boolean(state.currentUser.isAuthorized);
+    state.currentUser.isDomainAllowed = authCheck.isAuthorized;
+    state.currentUser.isAuthorized = authCheck.isAuthorized;
+    if (window.NativeMobileBridge && typeof window.NativeMobileBridge.saveUserSession === 'function') {
+      window.NativeMobileBridge.saveUserSession(state.currentUser).catch(() => {});
+    }
+    if (authCheck.isAuthorized && !wasAuthorized) {
+      renderAuthenticatedState(state.currentUser);
+      loadSongs();
+      loadCollections();
+    } else if (!authCheck.isAuthorized && wasAuthorized) {
+      renderRequestAccessState(state.currentUser);
+    }
+  }
+};
+
+/**
  * Initialize Application
  */
 async function initApp() {
+  await refreshAuthorizedConfig();
+  const activeCfg = (window.NativeMobileBridge && typeof window.NativeMobileBridge.getVerifiedAuthConfig === 'function')
+    ? window.NativeMobileBridge.getVerifiedAuthConfig()
+    : window.AUTH_CONFIG;
   const buildEl = document.getElementById('app-build-number');
-  if (buildEl && window.AUTH_CONFIG && window.AUTH_CONFIG.BUILD_NUMBER) {
-    buildEl.textContent = window.AUTH_CONFIG.BUILD_NUMBER;
+  if (buildEl && activeCfg && activeCfg.BUILD_NUMBER) {
+    buildEl.textContent = activeCfg.BUILD_NUMBER;
   }
   checkEmbeddedMode();
   setupEventListeners();
   initSongsViewMode();
   await checkAuthentication();
   setTimeout(adjustEmbedHeight, 300);
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        refreshAuthorizedConfig().then((cfg) => {
+          if (cfg && typeof window.onAuthConfigRefreshed === 'function') {
+            window.onAuthConfigRefreshed(cfg);
+          }
+        }).catch(() => {});
+      }
+    });
+  }
 }
 
 /**
@@ -335,28 +390,39 @@ function decodeJwt(token) {
 }
 
 /**
- * Helper: Parse comma-separated AUTHORIZED_EMAIL_IDS from window.AUTH_CONFIG
+ * Helper: Parse comma-separated AUTHORIZED_EMAIL_IDS / AUTHORIZED_USERS / AUTHORIZED_EMAILS
+ * from the cryptographically verified AUTH_CONFIG vault
  */
 function getAuthorizedEmailIdsList(config) {
-  const cfg = config || window.AUTH_CONFIG || {};
-  const raw = cfg.AUTHORIZED_EMAIL_IDS || cfg.AUTHORIZED_EMAILS || '';
-  if (Array.isArray(raw)) {
-    return raw.map(e => String(e || '').trim().toLowerCase()).filter(Boolean);
+  const verifiedCfg = (window.NativeMobileBridge && typeof window.NativeMobileBridge.getVerifiedAuthConfig === 'function')
+    ? window.NativeMobileBridge.getVerifiedAuthConfig()
+    : null;
+  const cfg = config || verifiedCfg || window.AUTH_CONFIG || {};
+  const merged = [];
+  if (Array.isArray(cfg.AUTHORIZED_EMAILS)) {
+    merged.push(...cfg.AUTHORIZED_EMAILS);
   }
-  if (typeof raw === 'string') {
-    return raw
-      .split(',')
-      .map(e => e.trim().toLowerCase())
-      .filter(e => e.length > 0 && e.includes('@'));
+  if (typeof cfg.AUTHORIZED_EMAIL_IDS === 'string') {
+    merged.push(...cfg.AUTHORIZED_EMAIL_IDS.split(','));
   }
-  return [];
+  if (typeof cfg.AUTHORIZED_USERS === 'string') {
+    merged.push(...cfg.AUTHORIZED_USERS.split(','));
+  }
+  return Array.from(new Set(
+    merged
+      .map(e => String(e || '').trim().toLowerCase())
+      .filter(e => e.length > 0 && e.includes('@'))
+  ));
 }
 
 /**
- * Helper: Check if an email is authorized via window.AUTH_CONFIG.AUTHORIZED_EMAIL_IDS (read from Git Variable / Secret)
+ * Helper: Check if an email is authorized via verified AUTH_CONFIG (read from Git Variable / Secret)
  */
 function checkEmailAuthorization(email, domain) {
-  const config = window.AUTH_CONFIG || {};
+  const verifiedCfg = (window.NativeMobileBridge && typeof window.NativeMobileBridge.getVerifiedAuthConfig === 'function')
+    ? window.NativeMobileBridge.getVerifiedAuthConfig()
+    : null;
+  const config = verifiedCfg || window.AUTH_CONFIG || {};
   const authorizedEmails = getAuthorizedEmailIdsList(config);
   const allowedDomains = (config.ALLOWED_DOMAINS || []).map(d => d.trim().toLowerCase());
 

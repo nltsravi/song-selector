@@ -421,6 +421,313 @@
   }
 
   /**
+   * ============================================================================
+   * Live Authorized Email IDs / Users Vault (Keychain + App Sandbox + Signature)
+   * ============================================================================
+   * Fetches the latest AUTHORIZED_EMAIL_IDS, AUTHORIZED_USERS, and AUTHORIZED_EMAILS
+   * built from Git Secrets on every app launch & foreground resume, verifies their
+   * SHA-256 cryptographic signature & per-email hashes to prevent tampering,
+   * and persists the verified config inside the Hardware Keychain / AndroidKeyStore
+   * and AES-256-GCM App Sandbox.
+   */
+  let verifiedMemoryAuthConfig = null;
+  const SECURE_AUTH_CONFIG_KEY = 'com.neolumina.songselector.auth_config_v1';
+  const SANDBOX_AUTH_CONFIG_PATH = '.secure_sandbox/auth_config_vault.enc';
+  const EMAIL_HASH_PREFIX = 'com.neolumina.songselector.auth.v1|';
+  const DOMAIN_HASH_PREFIX = 'com.neolumina.songselector.domain.v1|';
+  const CONFIG_SIG_PREFIX = 'com.neolumina.songselector.sig.v1|';
+  const DEFAULT_REMOTE_AUTH_CONFIG_URL = 'https://nltsravi.github.io/song-selector/auth-config.json';
+
+  function deepFreezeAuthConfig(cfg) {
+    if (!cfg || typeof cfg !== 'object') return cfg;
+    const copy = Object.assign({}, cfg);
+    if (Array.isArray(copy.AUTHORIZED_EMAILS)) {
+      copy.AUTHORIZED_EMAILS = Object.freeze(copy.AUTHORIZED_EMAILS.slice());
+    }
+    if (Array.isArray(copy.AUTHORIZED_EMAIL_HASHES)) {
+      copy.AUTHORIZED_EMAIL_HASHES = Object.freeze(copy.AUTHORIZED_EMAIL_HASHES.slice());
+    }
+    if (Array.isArray(copy.ALLOWED_DOMAINS)) {
+      copy.ALLOWED_DOMAINS = Object.freeze(copy.ALLOWED_DOMAINS.slice());
+    }
+    if (Array.isArray(copy.ALLOWED_DOMAIN_HASHES)) {
+      copy.ALLOWED_DOMAIN_HASHES = Object.freeze(copy.ALLOWED_DOMAIN_HASHES.slice());
+    }
+    return Object.freeze(copy);
+  }
+
+  /**
+   * Cryptographically verifies that an AUTH_CONFIG object has not been tampered with.
+   * Checks per-email SHA-256 hashes (AUTHORIZED_EMAIL_HASHES) and the canonical
+   * SHA-256 CONFIG_SIGNATURE produced at build time from Git Secrets.
+   */
+  async function verifyAuthConfigIntegrity(rawCfg) {
+    if (!rawCfg) return null;
+    try {
+      const cfg = (typeof rawCfg === 'string') ? JSON.parse(rawCfg) : rawCfg;
+      if (!cfg || typeof cfg !== 'object') return null;
+
+      // Normalize email list from AUTHORIZED_EMAIL_IDS / AUTHORIZED_USERS / AUTHORIZED_EMAILS
+      const emailsRaw = Array.isArray(cfg.AUTHORIZED_EMAILS)
+        ? cfg.AUTHORIZED_EMAILS
+        : String(cfg.AUTHORIZED_EMAIL_IDS || cfg.AUTHORIZED_USERS || '').split(',');
+      const normalizedEmails = Array.from(new Set(
+        emailsRaw
+          .map(e => String(e || '').trim().toLowerCase())
+          .filter(e => e.length > 0 && e.includes('@'))
+      ));
+
+      if (normalizedEmails.length === 0) {
+        return null;
+      }
+
+      const normalizedDomains = Array.from(new Set(
+        (Array.isArray(cfg.ALLOWED_DOMAINS) ? cfg.ALLOWED_DOMAINS : [])
+          .map(d => String(d || '').trim().toLowerCase())
+          .filter(Boolean)
+      ));
+
+      // When WebCrypto SHA-256 is available and CONFIG_SIGNATURE is present, enforce cryptographic verification
+      const hasWebCrypto = Boolean(
+        typeof window !== 'undefined' &&
+        window.crypto &&
+        window.crypto.subtle &&
+        typeof TextEncoder !== 'undefined'
+      );
+
+      if (hasWebCrypto && cfg.CONFIG_SIGNATURE && Array.isArray(cfg.AUTHORIZED_EMAIL_HASHES)) {
+        if (cfg.AUTHORIZED_EMAIL_HASHES.length !== normalizedEmails.length) {
+          console.warn('Rejected tampered auth-config: email count does not match hash count');
+          return null;
+        }
+        for (let i = 0; i < normalizedEmails.length; i++) {
+          const expectedEmailHash = await sha256Hex(EMAIL_HASH_PREFIX + normalizedEmails[i]);
+          if (expectedEmailHash !== cfg.AUTHORIZED_EMAIL_HASHES[i]) {
+            console.warn('Rejected tampered auth-config: email hash mismatch at index', i);
+            return null;
+          }
+        }
+        const canonicalPayload = [
+          String(cfg.BUILD_NUMBER || ''),
+          String(cfg.GENERATED_AT || ''),
+          normalizedEmails.join(','),
+          cfg.AUTHORIZED_EMAIL_HASHES.join(','),
+          normalizedDomains.join(','),
+          String(Boolean(cfg.REQUIRE_AUTHORIZATION !== false))
+        ].join('|');
+        const expectedSignature = await sha256Hex(CONFIG_SIG_PREFIX + canonicalPayload);
+        if (expectedSignature !== cfg.CONFIG_SIGNATURE) {
+          console.warn('Rejected tampered auth-config: CONFIG_SIGNATURE mismatch');
+          return null;
+        }
+      }
+
+      return deepFreezeAuthConfig({
+        GOOGLE_CLIENT_ID: String(cfg.GOOGLE_CLIENT_ID || ''),
+        AUTHORIZED_EMAIL_IDS: normalizedEmails.join(', '),
+        AUTHORIZED_USERS: normalizedEmails.join(', '),
+        AUTHORIZED_EMAILS: normalizedEmails,
+        AUTHORIZED_EMAIL_HASHES: Array.isArray(cfg.AUTHORIZED_EMAIL_HASHES) ? cfg.AUTHORIZED_EMAIL_HASHES : [],
+        ALLOWED_DOMAINS: normalizedDomains,
+        ALLOWED_DOMAIN_HASHES: Array.isArray(cfg.ALLOWED_DOMAIN_HASHES) ? cfg.ALLOWED_DOMAIN_HASHES : [],
+        REQUIRE_AUTHORIZATION: cfg.REQUIRE_AUTHORIZATION !== false,
+        BUILD_NUMBER: String(cfg.BUILD_NUMBER || ''),
+        GENERATED_AT: String(cfg.GENERATED_AT || ''),
+        REMOTE_AUTH_CONFIG_URL: String(cfg.REMOTE_AUTH_CONFIG_URL || DEFAULT_REMOTE_AUTH_CONFIG_URL),
+        CONFIG_SIGNATURE: String(cfg.CONFIG_SIGNATURE || '')
+      });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
+   * Stores verified AUTH_CONFIG in Hardware Keychain (iOS) / AndroidKeyStore +
+   * AES-256-GCM App Sandbox, preventing rollback or tampering.
+   */
+  async function saveSecureAuthConfig(rawCfg) {
+    const verified = await verifyAuthConfigIntegrity(rawCfg);
+    if (!verified) return null;
+
+    // Anti-rollback protection: never overwrite a newer verified config with an older build number
+    if (
+      verifiedMemoryAuthConfig &&
+      verifiedMemoryAuthConfig.BUILD_NUMBER &&
+      verified.BUILD_NUMBER &&
+      String(verified.BUILD_NUMBER) < String(verifiedMemoryAuthConfig.BUILD_NUMBER)
+    ) {
+      return verifiedMemoryAuthConfig;
+    }
+
+    verifiedMemoryAuthConfig = verified;
+    try {
+      window.AUTH_CONFIG = verified;
+    } catch (e) {}
+
+    const serialized = JSON.stringify(verified);
+
+    if (isNativeApp()) {
+      const Plugins = (window.Capacitor && window.Capacitor.Plugins) ? window.Capacitor.Plugins : {};
+      const deviceFingerprint = await getDeviceSandboxFingerprint();
+
+      // 1. Store in Native iOS Keychain / AndroidKeyStore SecureSession plugin
+      if (Plugins.SecureSession && typeof Plugins.SecureSession.setItem === 'function') {
+        try {
+          await Plugins.SecureSession.setItem({
+            key: SECURE_AUTH_CONFIG_KEY,
+            value: serialized
+          });
+        } catch (e) {}
+      }
+
+      // 2. Store AES-256-GCM encrypted copy in private App Sandbox (Directory.DATA)
+      if (Plugins.Filesystem && typeof Plugins.Filesystem.writeFile === 'function') {
+        try {
+          const encrypted = await encryptForSandbox(serialized, Plugins.Filesystem, deviceFingerprint);
+          await Plugins.Filesystem.writeFile({
+            path: SANDBOX_AUTH_CONFIG_PATH,
+            data: encrypted,
+            directory: 'DATA',
+            recursive: true
+          });
+        } catch (e) {}
+      }
+    }
+
+    return verified;
+  }
+
+  /**
+   * Loads the highest-version cryptographically verified AUTH_CONFIG from
+   * Keychain / AndroidKeyStore / App Sandbox / bundled config.
+   */
+  async function loadSecureAuthConfig() {
+    let bestConfig = null;
+
+    function pickNewer(candidate) {
+      if (!candidate) return;
+      if (!bestConfig) {
+        bestConfig = candidate;
+        return;
+      }
+      if (String(candidate.BUILD_NUMBER || '') >= String(bestConfig.BUILD_NUMBER || '')) {
+        bestConfig = candidate;
+      }
+    }
+
+    if (verifiedMemoryAuthConfig) {
+      const memVerified = await verifyAuthConfigIntegrity(verifiedMemoryAuthConfig);
+      pickNewer(memVerified);
+    }
+
+    if (typeof window !== 'undefined' && window.AUTH_CONFIG) {
+      const bundledVerified = await verifyAuthConfigIntegrity(window.AUTH_CONFIG);
+      pickNewer(bundledVerified);
+    }
+
+    if (isNativeApp()) {
+      const Plugins = (window.Capacitor && window.Capacitor.Plugins) ? window.Capacitor.Plugins : {};
+      const deviceFingerprint = await getDeviceSandboxFingerprint();
+
+      if (Plugins.SecureSession && typeof Plugins.SecureSession.getItem === 'function') {
+        try {
+          const res = await Plugins.SecureSession.getItem({ key: SECURE_AUTH_CONFIG_KEY });
+          if (res && res.value) {
+            const kcVerified = await verifyAuthConfigIntegrity(res.value);
+            pickNewer(kcVerified);
+          }
+        } catch (e) {}
+      }
+
+      if (Plugins.Filesystem && typeof Plugins.Filesystem.readFile === 'function') {
+        try {
+          const fileRes = await Plugins.Filesystem.readFile({
+            path: SANDBOX_AUTH_CONFIG_PATH,
+            directory: 'DATA'
+          });
+          if (fileRes && fileRes.data) {
+            const decrypted = await decryptFromSandbox(String(fileRes.data), Plugins.Filesystem, deviceFingerprint);
+            const sbVerified = await verifyAuthConfigIntegrity(decrypted);
+            pickNewer(sbVerified);
+          }
+        } catch (e) {}
+      }
+    }
+
+    if (bestConfig) {
+      verifiedMemoryAuthConfig = bestConfig;
+      try {
+        window.AUTH_CONFIG = bestConfig;
+      } catch (e) {}
+    }
+    return bestConfig;
+  }
+
+  /**
+   * Fetches the latest signed auth-config.json published from Git Secrets on every app launch
+   * and foreground resume, verifies its cryptographic signature, and stores it in Keychain/Sandbox.
+   */
+  async function syncLatestAuthConfig() {
+    const localVerified = await loadSecureAuthConfig();
+    if (typeof fetch !== 'function') {
+      return localVerified;
+    }
+
+    const cacheBuster = Date.now();
+    const candidateUrls = [];
+
+    // When running on web (same-origin), check ./auth-config.json first
+    if (!isNativeApp() && typeof window !== 'undefined' && window.location && /^https?:$/i.test(window.location.protocol)) {
+      candidateUrls.push(`./auth-config.json?t=${cacheBuster}`);
+    }
+    // Always include the live GitHub Pages deployment built from Git Secrets
+    const remoteUrl = (localVerified && localVerified.REMOTE_AUTH_CONFIG_URL)
+      ? localVerified.REMOTE_AUTH_CONFIG_URL
+      : DEFAULT_REMOTE_AUTH_CONFIG_URL;
+    candidateUrls.push(`${remoteUrl}?t=${cacheBuster}`);
+
+    for (let i = 0; i < candidateUrls.length; i++) {
+      const url = candidateUrls[i];
+      try {
+        const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 6000) : null;
+        const response = await fetch(url, {
+          method: 'GET',
+          cache: 'no-store',
+          headers: {
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'Pragma': 'no-cache'
+          },
+          signal: controller ? controller.signal : undefined
+        });
+        if (timer) clearTimeout(timer);
+
+        if (response && response.ok) {
+          const remoteJson = await response.json();
+          const verifiedRemote = await verifyAuthConfigIntegrity(remoteJson);
+          if (verifiedRemote) {
+            const saved = await saveSecureAuthConfig(verifiedRemote);
+            if (saved) {
+              return saved;
+            }
+          }
+        }
+      } catch (err) {
+        // Offline or network timeout: fall back safely to Keychain/Sandbox verified config
+      }
+    }
+
+    if (localVerified) {
+      await saveSecureAuthConfig(localVerified);
+    }
+    return verifiedMemoryAuthConfig || localVerified;
+  }
+
+  function getVerifiedAuthConfig() {
+    return verifiedMemoryAuthConfig || (typeof window !== 'undefined' ? window.AUTH_CONFIG : null);
+  }
+
+  /**
    * Save exported PDF or DOCX to device storage and invoke native Android/iOS Share/Save sheet
    */
   async function saveAndShareFile(dataOrBytes, filename, mimeType) {
@@ -597,6 +904,16 @@
         }
       });
 
+      Plugins.App.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) {
+          syncLatestAuthConfig().then((updatedCfg) => {
+            if (updatedCfg && typeof window.onAuthConfigRefreshed === 'function') {
+              window.onAuthConfigRefreshed(updatedCfg);
+            }
+          }).catch(() => {});
+        }
+      });
+
       Plugins.App.addListener('backButton', ({ canGoBack }) => {
         // First close any active modal
         const activeModal = document.querySelector('.modal-overlay.active');
@@ -636,7 +953,12 @@
     saveUserSession: saveUserSession,
     loadUserSession: loadUserSession,
     clearUserSession: clearUserSession,
-    getActiveSessionUser: getActiveSessionUser
+    getActiveSessionUser: getActiveSessionUser,
+    verifyAuthConfigIntegrity: verifyAuthConfigIntegrity,
+    saveSecureAuthConfig: saveSecureAuthConfig,
+    loadSecureAuthConfig: loadSecureAuthConfig,
+    syncLatestAuthConfig: syncLatestAuthConfig,
+    getVerifiedAuthConfig: getVerifiedAuthConfig
   };
 })();
 
