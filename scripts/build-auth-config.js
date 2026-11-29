@@ -44,14 +44,30 @@ function parseEmailList(raw) {
     .filter(e => e.length > 0 && e.includes('@'));
 }
 
+function parseJsonEnv(raw) {
+  if (!raw || typeof raw !== 'string') return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object') ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
 function main() {
   const envPath = path.join(__dirname, '../.env');
   const fileEnv = parseEnvFile(envPath);
+  const ghVars = parseJsonEnv(process.env.GITHUB_VARS_JSON);
+  const ghSecrets = parseJsonEnv(process.env.GITHUB_SECRETS_JSON);
 
-  // 1. Read Google Client ID from Git Secrets / Process Env or .env
+  // 1. Read Google Client ID from Git Secrets / Variables / Process Env or .env
   const googleClientId = (
     process.env.GOOGLE_CLIENT_ID ||
     process.env.CLIENT_ID ||
+    ghVars.GOOGLE_CLIENT_ID ||
+    ghSecrets.GOOGLE_CLIENT_ID ||
+    ghVars.CLIENT_ID ||
+    ghSecrets.CLIENT_ID ||
     fileEnv.GOOGLE_CLIENT_ID ||
     fileEnv.CLIENT_ID ||
     ''
@@ -62,13 +78,21 @@ function main() {
     process.env.AUTHORIZED_EMAIL_IDS,
     process.env.GH_VAR_AUTHORIZED_EMAIL_IDS,
     process.env.GH_SECRET_AUTHORIZED_EMAIL_IDS,
+    ghVars.AUTHORIZED_EMAIL_IDS,
+    ghSecrets.AUTHORIZED_EMAIL_IDS,
     process.env.AUTHORIZED_USERS,
     process.env.GH_VAR_AUTHORIZED_USERS,
     process.env.GH_SECRET_AUTHORIZED_USERS,
+    ghVars.AUTHORIZED_USERS,
+    ghSecrets.AUTHORIZED_USERS,
     process.env.AUTHORIZED_EMAILS,
     process.env.GH_VAR_AUTHORIZED_EMAILS,
     process.env.GH_SECRET_AUTHORIZED_EMAILS,
+    ghVars.AUTHORIZED_EMAILS,
+    ghSecrets.AUTHORIZED_EMAILS,
     process.env.GIT_SECRET_AUTHORIZED_EMAILS,
+    ghVars.GIT_SECRET_AUTHORIZED_EMAILS,
+    ghSecrets.GIT_SECRET_AUTHORIZED_EMAILS,
     fileEnv.AUTHORIZED_EMAIL_IDS,
     fileEnv.AUTHORIZED_USERS,
     fileEnv.AUTHORIZED_EMAILS,
@@ -80,6 +104,10 @@ function main() {
   const rawDomains = (
     process.env.ALLOWED_DOMAIN ||
     process.env.ALLOWED_DOMAINS ||
+    ghVars.ALLOWED_DOMAIN ||
+    ghSecrets.ALLOWED_DOMAIN ||
+    ghVars.ALLOWED_DOMAINS ||
+    ghSecrets.ALLOWED_DOMAINS ||
     fileEnv.ALLOWED_DOMAIN ||
     fileEnv.ALLOWED_DOMAINS ||
     'tirwin.in'

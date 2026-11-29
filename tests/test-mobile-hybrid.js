@@ -37,7 +37,7 @@ const buildGradleCode = fs.readFileSync(androidBuildGradlePath, 'utf8');
 assert(buildGradleCode.includes("apply plugin: 'com.github.triplet.play'"), 'android/app/build.gradle must apply com.github.triplet.play plugin');
 assert(buildGradleCode.includes('signingConfigs') && buildGradleCode.includes('release'), 'android/app/build.gradle must configure production release signingConfig for Play Store AAB');
 assert(buildGradleCode.includes('KEYSTORE_FILE') && buildGradleCode.includes('KEYSTORE_PASSWORD') && buildGradleCode.includes('KEY_ALIAS') && buildGradleCode.includes('KEY_PASSWORD'), 'android/app/build.gradle must read KEYSTORE_FILE, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD from environment variables');
-assert(buildGradleCode.includes('minifyEnabled true') && buildGradleCode.includes('shrinkResources true'), 'android/app/build.gradle must enable R8 minifyEnabled and shrinkResources to generate deobfuscation mapping.txt');
+assert((buildGradleCode.includes('minifyEnabled = true') || buildGradleCode.includes('minifyEnabled true')) && (buildGradleCode.includes('shrinkResources = true') || buildGradleCode.includes('shrinkResources true')), 'android/app/build.gradle must enable R8 minifyEnabled and shrinkResources to generate deobfuscation mapping.txt');
 assert(buildGradleCode.includes('track.set') && buildGradleCode.includes('"production"'), 'android/app/build.gradle play block must set default track to production');
 assert(buildGradleCode.includes('ReleaseStatus.DRAFT'), 'android/app/build.gradle play block must support ReleaseStatus.DRAFT for draft Play Console apps');
 assert(buildGradleCode.includes('serviceAccountCredentials.set'), 'android/app/build.gradle play block must configure serviceAccountCredentials');

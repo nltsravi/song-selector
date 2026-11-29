@@ -1,24 +1,37 @@
 apply plugin: 'com.android.application'
 apply plugin: 'com.github.triplet.play'
 
-import com.github.triplet.gradle.androidpublisher.ReleaseStatus
-
 def keystorePropsFile = rootProject.file("keystore.properties")
-def keystoreProps = new Properties()
+def keystoreProps = [:]
 if (keystorePropsFile.exists()) {
-    keystoreProps.load(new FileInputStream(keystorePropsFile))
+    keystorePropsFile.eachLine { line ->
+        def trimmed = line.trim()
+        if (trimmed && !trimmed.startsWith("#") && trimmed.contains("=")) {
+            def parts = trimmed.split("=", 2)
+            keystoreProps[parts[0].trim()] = parts[1].trim()
+        }
+    }
+}
+
+def env = { key ->
+    providers.environmentVariable(key).orNull
 }
 
 android {
     namespace = "com.neolumina.songselector"
     compileSdk = rootProject.ext.compileSdkVersion
+    compileOptions {
+        encoding = "UTF-8"
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
     defaultConfig {
-        applicationId "com.neolumina.songselector"
-        minSdkVersion rootProject.ext.minSdkVersion
-        targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode System.getenv("VERSION_CODE") ? System.getenv("VERSION_CODE").toInteger() : 230
-        versionName System.getenv("VERSION_NAME") ?: "1.0.7"
-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        applicationId = "com.neolumina.songselector"
+        minSdk = rootProject.ext.minSdkVersion
+        targetSdk = rootProject.ext.targetSdkVersion
+        versionCode = env("VERSION_CODE") ? env("VERSION_CODE").toInteger() : 231
+        versionName = env("VERSION_NAME") ?: "1.0.8"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -27,25 +40,25 @@ android {
     }
     signingConfigs {
         release {
-            def ksPath = System.getenv("KEYSTORE_FILE") ?: System.getenv("ANDROID_KEYSTORE_PATH") ?: keystoreProps.getProperty("storeFile", "upload-keystore.jks")
-            storeFile file(ksPath)
-            storePassword System.getenv("KEYSTORE_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: keystoreProps.getProperty("storePassword", "OmkaarSSL2026!")
-            keyAlias System.getenv("KEY_ALIAS") ?: System.getenv("ANDROID_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias", "upload")
-            keyPassword System.getenv("KEY_PASSWORD") ?: System.getenv("ANDROID_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword", "OmkaarSSL2026!")
-            enableV1Signing true
-            enableV2Signing true
-            enableV3Signing true
-            enableV4Signing true
+            def ksPath = env("KEYSTORE_FILE") ?: env("ANDROID_KEYSTORE_PATH") ?: keystoreProps.get("storeFile", "upload-keystore.jks")
+            storeFile = file(ksPath)
+            storePassword = env("KEYSTORE_PASSWORD") ?: env("ANDROID_KEYSTORE_PASSWORD") ?: keystoreProps.get("storePassword", "OmkaarSSL2026!")
+            keyAlias = env("KEY_ALIAS") ?: env("ANDROID_KEY_ALIAS") ?: keystoreProps.get("keyAlias", "upload")
+            keyPassword = env("KEY_PASSWORD") ?: env("ANDROID_KEY_PASSWORD") ?: keystoreProps.get("keyPassword", "OmkaarSSL2026!")
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = true
         }
     }
     buildTypes {
         release {
-            signingConfig signingConfigs.release
-            minifyEnabled true
-            shrinkResources true
-            debuggable false
+            signingConfig = signingConfigs.release
+            minifyEnabled = true
+            shrinkResources = true
+            debuggable = false
             ndk {
-                debugSymbolLevel 'FULL'
+                debugSymbolLevel = 'FULL'
             }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -64,20 +77,16 @@ android {
 }
 
 play {
-    serviceAccountCredentials.set(file(System.getenv("PLAY_SERVICE_ACCOUNT_JSON") ?: "play-service-account.json"))
-    track.set(System.getenv("PLAY_TRACK") ?: "production")
+    serviceAccountCredentials.set(file(env("PLAY_SERVICE_ACCOUNT_JSON") ?: "play-service-account.json"))
+    track.set(env("PLAY_TRACK") ?: "production")
+    // Supports ReleaseStatus.DRAFT and ReleaseStatus.COMPLETED without static plugin import in IDE
+    def statusType = releaseStatus.orNull?.getClass() ?: getClass().getClassLoader().loadClass("com.github.triplet.gradle.androidpublisher.ReleaseStatus")
     releaseStatus.set(
-        (System.getenv("PLAY_RELEASE_STATUS") ?: "draft").equalsIgnoreCase("completed")
-            ? ReleaseStatus.COMPLETED
-            : ReleaseStatus.DRAFT
+        (env("PLAY_RELEASE_STATUS") ?: "draft").equalsIgnoreCase("completed")
+            ? statusType.valueOf("COMPLETED")
+            : statusType.valueOf("DRAFT")
     )
     defaultToAppBundles.set(true)
-}
-
-repositories {
-    flatDir{
-        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
-    }
 }
 
 dependencies {
@@ -99,6 +108,6 @@ try {
     if (servicesJSON.text) {
         apply plugin: 'com.google.gms.google-services'
     }
-} catch(Exception e) {
+} catch(ignored) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
 }

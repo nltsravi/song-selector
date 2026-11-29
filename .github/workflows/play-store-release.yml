@@ -35,15 +35,8 @@ jobs:
 
       - name: Build Auth Config & Sync Capacitor Android Assets
         env:
-          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
-          AUTHORIZED_EMAIL_IDS: ${{ vars.AUTHORIZED_EMAIL_IDS || secrets.AUTHORIZED_EMAIL_IDS || vars.AUTHORIZED_USERS || secrets.AUTHORIZED_USERS || vars.AUTHORIZED_EMAILS || secrets.AUTHORIZED_EMAILS }}
-          GH_VAR_AUTHORIZED_EMAIL_IDS: ${{ vars.AUTHORIZED_EMAIL_IDS }}
-          GH_SECRET_AUTHORIZED_EMAIL_IDS: ${{ secrets.AUTHORIZED_EMAIL_IDS }}
-          GH_VAR_AUTHORIZED_USERS: ${{ vars.AUTHORIZED_USERS }}
-          GH_SECRET_AUTHORIZED_USERS: ${{ secrets.AUTHORIZED_USERS }}
-          GH_VAR_AUTHORIZED_EMAILS: ${{ vars.AUTHORIZED_EMAILS }}
-          GH_SECRET_AUTHORIZED_EMAILS: ${{ secrets.AUTHORIZED_EMAILS }}
-          ALLOWED_DOMAIN: ${{ vars.ALLOWED_DOMAIN || secrets.ALLOWED_DOMAIN }}
+          GITHUB_VARS_JSON: ${{ toJSON(vars) }}
+          GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
         run: |
           node scripts/build-auth-config.js
           npx cap sync android
@@ -57,30 +50,37 @@ jobs:
 
       - name: Decode Release Keystore & Play Store Service Account JSON
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          PLAY_SERVICE_ACCOUNT_JSON_BASE64: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON_BASE64 }}
+          GITHUB_VARS_JSON: ${{ toJSON(vars) }}
+          GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release-keystore.jks
-          else
-            cp android/app/upload-keystore.jks android/app/release-keystore.jks
-          fi
-
-          if [ -n "$PLAY_SERVICE_ACCOUNT_JSON_BASE64" ]; then
-            echo "$PLAY_SERVICE_ACCOUNT_JSON_BASE64" | base64 --decode > android/app/play-service-account.json
-          fi
+          node -e '
+            const fs = require("fs");
+            const secrets = JSON.parse(process.env.GITHUB_SECRETS_JSON || "{}");
+            const vars = JSON.parse(process.env.GITHUB_VARS_JSON || "{}");
+            if (secrets.KEYSTORE_BASE64) {
+              fs.writeFileSync("android/app/release-keystore.jks", Buffer.from(secrets.KEYSTORE_BASE64, "base64"));
+            } else {
+              fs.copyFileSync("android/app/upload-keystore.jks", "android/app/release-keystore.jks");
+            }
+            if (secrets.PLAY_SERVICE_ACCOUNT_JSON_BASE64) {
+              fs.writeFileSync("android/app/play-service-account.json", Buffer.from(secrets.PLAY_SERVICE_ACCOUNT_JSON_BASE64, "base64"));
+            }
+            const envLines = [
+              "KEYSTORE_PASSWORD=" + (secrets.KEYSTORE_PASSWORD || "OmkaarSSL2026!"),
+              "KEY_ALIAS=" + (secrets.KEY_ALIAS || "upload"),
+              "KEY_PASSWORD=" + (secrets.KEY_PASSWORD || "OmkaarSSL2026!"),
+              "PLAY_RELEASE_STATUS=" + (vars.PLAY_RELEASE_STATUS || secrets.PLAY_RELEASE_STATUS || "draft")
+            ];
+            fs.appendFileSync(process.env.GITHUB_ENV, envLines.join("\n") + "\n");
+          '
 
       - name: Build Signed Production Release AAB (with R8 Deobfuscation Mapping)
         env:
           KEYSTORE_FILE: release-keystore.jks
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           PLAY_SERVICE_ACCOUNT_JSON: play-service-account.json
-          PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}
           VERSION_NAME: ${{ github.ref_name }}
         run: |
-          export VERSION_CODE=$((500 + ${{ github.run_number }} * 10 + ${{ github.run_attempt }} * 4))
+          export VERSION_CODE=$((500 + GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT * 4))
           cd android
           chmod +x gradlew
           ./gradlew bundleRelease
@@ -98,15 +98,11 @@ jobs:
       - name: Publish to Google Play Store — Internal, Closed (Alpha), Open (Beta) & Production Tracks
         env:
           KEYSTORE_FILE: release-keystore.jks
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           PLAY_SERVICE_ACCOUNT_JSON: play-service-account.json
-          PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}
           VERSION_NAME: ${{ github.ref_name }}
         run: |
           cd android
-          BASE_VC=$((500 + ${{ github.run_number }} * 10 + ${{ github.run_attempt }} * 4))
+          BASE_VC=$((500 + GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT * 4))
 
           SUCCESS_COUNT=0
           FAILED_TRACKS=""
